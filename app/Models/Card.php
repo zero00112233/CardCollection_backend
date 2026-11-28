@@ -18,7 +18,7 @@ class Card extends Model
         'card_id',
         'name',
         'manufacturer',
-        'maufacturer_short',
+        'manufacturer_short',
         'city',
         'country',
         'signetta',

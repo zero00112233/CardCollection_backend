@@ -13,7 +13,7 @@ class CardFilterController extends Controller
         CardFilterService $filterService
     ) {
         $filters = $request->validate([
-            'short_manufacturer' => ['sometimes', 'nullable', 'string'],
+            'manufacturer_short' => ['sometimes', 'nullable', 'string'],
             'city'               => ['sometimes', 'nullable', 'string'],
             'country'            => ['sometimes', 'nullable', 'string'],
             'card_count'         => ['sometimes', 'nullable', 'integer'],

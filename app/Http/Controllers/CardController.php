@@ -50,7 +50,7 @@ class CardController extends Controller
             'name' => ['required', 'string', 'max:255'],
 
             'manufacturer' => ['nullable', 'string', 'max:255'],
-            'namemaufacturer_short' => ['nullable', 'string', 'max:255'],
+            'manufacturer_short' => ['nullable', 'string', 'max:255'],
 
             'city' => ['nullable', 'string', 'max:255'],
             'country' => ['nullable', 'string', 'max:255'],
@@ -110,7 +110,7 @@ class CardController extends Controller
             'name' => ['sometimes', 'required', 'string', 'max:255'],
 
             'manufacturer' => ['sometimes', 'nullable', 'string', 'max:255'],
-            'namemaufacturer_short' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'manufacturer_short' => ['sometimes', 'nullable', 'string', 'max:255'],
 
             'city' => ['sometimes', 'nullable', 'string', 'max:255'],
             'country' => ['sometimes', 'nullable', 'string', 'max:255'],

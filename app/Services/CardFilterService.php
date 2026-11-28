@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 class CardFilterService
 {
     private array $filterFields = [
-        'short_manufacturer',
+        'manufacturer_short',
         'city',
         'country',
         'card_count',
@@ -26,14 +26,9 @@ class CardFilterService
         foreach ($this->filterFields as $field) {
             $value = $filters[$field] ?? null;
 
-            if (
-                $value === null ||
-                $value === '' ||
-                $value === 0 ||
-                $value === '0'
-            ) {
-                continue;
-            }
+           if ($value === null || $value === '') {
+    continue;
+}
 
             $query->where($field, $value);
         }
