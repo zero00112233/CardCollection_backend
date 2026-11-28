@@ -18,12 +18,26 @@ class CardController extends Controller
         );
     }
 
+/**
+ * Eladó kártyapaklik lekérdezése.
+ */
+public function forSale()
+{
+    $cards = Card::query()
+        ->where('is_for_sale', true)
+        ->orderBy('card_id')
+        ->get();
+
+    return response()->json($cards);
+}
+
     /**
-     * Egy konkrét kártya lekérése azonosító alapján.
+     * Egy konkrét kártya lekérése
+     * a hozzá tartozó fényképekkel együtt.
      */
     public function show(string $card_id)
     {
-        $card = Card::find($card_id);
+        $card = Card::with('images')->find($card_id);
 
         if (!$card) {
             return response()->json([
@@ -72,6 +86,31 @@ class CardController extends Controller
             'type2' => ['nullable', 'string', 'max:255'],
 
             'cover_image' => ['nullable', 'string', 'max:255'],
+            'cover_image' => ['nullable', 'string', 'max:255'],
+
+'description' => ['nullable', 'string', 'max:20000'],
+
+'is_for_sale' => [
+    'sometimes',
+    'boolean'
+],
+
+'price' => [
+    'sometimes',
+    'nullable',
+    'numeric',
+    'decimal:0,2',
+    'min:0.01',
+    'max:9999999999.99'
+],
+
+'currency' => [
+    'sometimes',
+    'required',
+    'string',
+    'in:HUF,EUR,USD'
+],
+
         ]);
 
         $card = Card::create($validated);
@@ -132,6 +171,31 @@ class CardController extends Controller
             'type2' => ['sometimes', 'nullable', 'string', 'max:255'],
 
             'cover_image' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'cover_image' => ['sometimes', 'nullable', 'string', 'max:255'],
+
+'description' => ['sometimes', 'nullable', 'string', 'max:20000'],
+
+'is_for_sale' => [
+    'sometimes',
+    'boolean'
+],
+
+'price' => [
+    'sometimes',
+    'nullable',
+    'numeric',
+    'decimal:0,2',
+    'min:0.01',
+    'max:9999999999.99'
+],
+
+'currency' => [
+    'sometimes',
+    'required',
+    'string',
+    'in:HUF,EUR,USD'
+],
+
         ]);
 
         $card->update($validated);
@@ -162,4 +226,3 @@ class CardController extends Controller
         ]);
     }
 }
-

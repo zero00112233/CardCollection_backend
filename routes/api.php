@@ -18,8 +18,10 @@ Route::post('/login', [AuthenticatedSessionController::class, 'store']);
 Route::post('/register', [RegisteredUserController::class, 'store']);
 // Kártyák lekérése – mindenki számára elérhető
 Route::get('/cards', [CardController::class, 'index']);
+Route::get('/cards/for-sale', [CardController::class, 'forSale']);
 Route::get('/cards/{card_id}', [CardController::class, 'show']);
 Route::post('/cards/filter', CardFilterController::class);
+
 
 // Kártyák módosítása – csak bejelentkezett felhasználónak
 Route::middleware('auth:sanctum')->group(function () {
