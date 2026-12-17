@@ -10,9 +10,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use App\Models\CardImage;
+use GdImage;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class CardImageController extends Controller
 {
+    private const MAX_IMAGE_SIDE = 2000;
+    private const WEBP_QUALITY = 85;
     /* =====================================
        Fénykép feltöltése
        ===================================== */
@@ -34,7 +39,7 @@ class CardImageController extends Controller
                 'file',
                 'image',
                 'mimes:jpg,jpeg,png,webp',
-                'max:8192',
+                'max:30720',
             ],
         ], [
             'image.required' =>
@@ -47,29 +52,54 @@ class CardImageController extends Controller
                 'Csak JPG, PNG és WEBP képek tölthetők fel.',
 
             'image.max' =>
-                'A fénykép mérete legfeljebb 8 MB lehet.',
+                'A fénykép mérete legfeljebb 30 MB lehet.',
         ]);
 
         $file = $request->file('image');
 
-        // Egyedi fájlnév létrehozása
+        // Minden új fénykép optimalizált WebP-fájlként kerül mentésre.
+        abort_unless(
+            extension_loaded('gd')
+                && function_exists('imagewebp')
+                && (gd_info()['WebP Support'] ?? false),
+            503,
+            'A szerveren jelenleg nem érhető el a WebP képoptimalizálás.'
+        );
 
-        $filename = 'card-photo-'
-            . Str::uuid()
-            . '.'
-            . $file->extension();
-
+        $filename = 'card-photo-' . Str::uuid() . '.webp';
         $disk = Storage::disk('card_images');
+        $temporary = null;
 
         try {
+            // Először ideiglenes fájlban készítjük el a WebP-képet.
+            $input = $file->getRealPath();
+            if ($input === false) {
+                throw ValidationException::withMessages([
+                    'image' => 'A feltöltött fénykép nem olvasható.',
+                ]);
+            }
 
-            // Képfájl mentése
+            $temporary = tempnam(sys_get_temp_dir(), 'card-webp-');
+            if ($temporary === false) {
+                throw new RuntimeException('Nem hozható létre ideiglenes képfájl.');
+            }
 
-            $disk->putFileAs(
-                '',
-                $file,
-                $filename
-            );
+            $this->optimizeImage($input, $temporary);
+
+            // Csak az ellenőrzött, optimalizált fájlt mentjük el.
+            $stream = fopen($temporary, 'rb');
+            if ($stream === false) {
+                throw new RuntimeException('Az optimalizált képfájl nem olvasható.');
+            }
+            try {
+                if (!$disk->put($filename, $stream)) {
+                    throw new RuntimeException('A képfájl mentése sikertelen.');
+                }
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }
 
             // Adatbázis módosítása
 
@@ -132,6 +162,10 @@ class CardImageController extends Controller
             }
 
             throw $exception;
+        } finally {
+            if (is_string($temporary) && is_file($temporary)) {
+                @unlink($temporary);
+            }
         }
 
         return response()->json([
@@ -139,6 +173,142 @@ class CardImageController extends Controller
             'image' => $result['image'],
             'cover_image' => $result['cover_image'],
         ], 201);
+    }
+
+    /* =====================================
+       Automatikus képoptimalizálás
+       ===================================== */
+
+    private function optimizeImage(string $input, string $output): void
+    {
+        $info = @getimagesize($input);
+        $type = $info[2] ?? null;
+
+        if (!$info || !in_array($type, [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) {
+            throw ValidationException::withMessages([
+                'image' => 'A fénykép nem érvényes JPG, PNG vagy WebP kép.',
+            ]);
+        }
+
+        [$width, $height] = $info;
+        if ($width < 1 || $height < 1) {
+            throw ValidationException::withMessages([
+                'image' => 'Érvénytelen képméret.',
+            ]);
+        }
+
+        // A kis képeket nem nagyítjuk fel; megőrizzük a képarányt.
+        $ratio = min(1.0, self::MAX_IMAGE_SIDE / max($width, $height));
+        $newWidth = max(1, (int) round($width * $ratio));
+        $newHeight = max(1, (int) round($height * $ratio));
+
+        // A tömörített fájl mérete nem azonos a dekódolás memóriaigényével.
+        // Konzervatív becsléssel előzzük meg a túl nagy képek feldolgozását.
+        $estimate = 8.0 * $width * $height
+            + 12.0 * $newWidth * $newHeight
+            + 32 * 1024 * 1024;
+        $memoryLimit = ini_parse_quantity((string) ini_get('memory_limit'));
+
+        if ($width * (float) $height > 60000000
+            || ($memoryLimit > 0 && $estimate + memory_get_usage(true) > $memoryLimit)) {
+            throw ValidationException::withMessages([
+                'image' => 'A fénykép felbontása túl nagy a biztonságos feldolgozáshoz. Válassz kisebb felbontású képet.',
+            ]);
+        }
+
+        // JPEG-tájolás megőrzése, ha az EXIF bővítmény elérhető.
+        $orientation = 1;
+        if ($type === IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+            $metadata = @exif_read_data($input, 'IFD0');
+            $orientation = (int) ($metadata['Orientation'] ?? 1);
+            unset($metadata);
+        }
+
+        $original = null;
+        $canvas = null;
+        try {
+            $original = match ($type) {
+                IMAGETYPE_JPEG => @imagecreatefromjpeg($input),
+                IMAGETYPE_PNG => @imagecreatefrompng($input),
+                IMAGETYPE_WEBP => @imagecreatefromwebp($input),
+            };
+
+            if (!$original instanceof GdImage) {
+                throw ValidationException::withMessages([
+                    'image' => 'A fénykép nem dekódolható. Válassz érvényes, nem animált képet.',
+                ]);
+            }
+
+            $canvas = imagecreatetruecolor($newWidth, $newHeight);
+            if (!$canvas instanceof GdImage) {
+                throw new RuntimeException('A kép átméretezése sikertelen.');
+            }
+
+            // PNG és WebP képek átlátszóságának megőrzése.
+            imagealphablending($canvas, false);
+            imagesavealpha($canvas, true);
+            imagefill($canvas, 0, 0, imagecolorallocatealpha($canvas, 0, 0, 0, 127));
+
+            if (!imagecopyresampled(
+                $canvas, $original, 0, 0, 0, 0,
+                $newWidth, $newHeight, $width, $height
+            )) {
+                throw new RuntimeException('A kép átméretezése sikertelen.');
+            }
+
+            $original = null;
+            $canvas = $this->orientImage($canvas, $orientation);
+
+            if (!imagewebp($canvas, $output, self::WEBP_QUALITY)) {
+                throw new RuntimeException('A WebP-konvertálás sikertelen.');
+            }
+
+            // A GD egyes kimeneti hibáknál is visszaadhat true értéket.
+            // Ezért a ténylegesen létrehozott fájlt külön ellenőrizzük.
+            clearstatcache(true, $output);
+            $check = @getimagesize($output);
+            if (!$check || $check[2] !== IMAGETYPE_WEBP
+                || $check[0] !== imagesx($canvas)
+                || $check[1] !== imagesy($canvas)
+                || !filesize($output)) {
+                throw new RuntimeException('Az optimalizált kép ellenőrzése sikertelen.');
+            }
+        } finally {
+            unset($original, $canvas);
+        }
+    }
+
+    private function orientImage(GdImage $image, int $orientation): GdImage
+    {
+        if (in_array($orientation, [2, 5, 7], true)
+            && !imageflip($image, IMG_FLIP_HORIZONTAL)) {
+            throw new RuntimeException('A kép tükrözése sikertelen.');
+        }
+        if ($orientation === 4 && !imageflip($image, IMG_FLIP_VERTICAL)) {
+            throw new RuntimeException('A kép tükrözése sikertelen.');
+        }
+
+        $angle = match ($orientation) {
+            3 => 180,
+            5, 8 => 90,
+            6, 7 => -90,
+            default => 0,
+        };
+        if ($angle === 0) {
+            return $image;
+        }
+
+        $rotated = imagerotate(
+            $image,
+            $angle,
+            imagecolorallocatealpha($image, 0, 0, 0, 127)
+        );
+        if (!$rotated instanceof GdImage) {
+            throw new RuntimeException('A kép elforgatása sikertelen.');
+        }
+        imagealphablending($rotated, false);
+        imagesavealpha($rotated, true);
+        return $rotated;
     }
 
 /* =====================================
